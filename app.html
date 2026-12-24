@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mychat</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+*{box-sizing:border-box;font-family:Arial}body{margin:0;background:#0b141a;color:#e9edef}
+header{background:#1f2c34;padding:16px;font-size:22px;font-weight:bold;color:#25d366;display:flex;justify-content:space-between}
+.page{display:none;padding:15px 15px 90px}.page.active{display:block}
+input{width:100%;padding:13px;margin:7px 0;border-radius:10px;border:1px solid #333;background:#1f2c34;color:white}
+button{background:#25d366;border:0;padding:13px;border-radius:25px;font-weight:bold;width:100%;margin:7px 0}
+.row{display:flex;align-items:center;gap:12px;padding:14px 5px;border-bottom:1px solid #222d34;cursor:pointer}
+.avatar{width:48px;height:48px;border-radius:50%;background:#128c7e;display:flex;align-items:center;justify-content:center;font-size:20px;font-weight:bold;flex:none}
+.small{color:#8696a0;font-size:13px}
+nav{position:fixed;bottom:0;left:0;right:0;background:#1f2c34;display:none;justify-content:space-around;padding:10px 0}
+nav div{text-align:center;font-size:12px;cursor:pointer}nav span{font-size:22px;display:block}
+#msgs{height:65vh;overflow:auto;padding:10px 0}
+.msg{background:#1f2c34;padding:9px 12px;border-radius:10px;margin:7px;max-width:80%;width:fit-content}
+.me{background:#005c4b;margin-left:auto}
+.sendbar{display:flex;gap:8px}.sendbar button{width:60px}
+a{color:#25d366}
+</style></head><body>
+
+<header><span>Mychat</span><span id="topUser"></span></header>
+
+<div id="auth" class="page active">
+<h2 id="authTitle">Login</h2>
+<input id="username" placeholder="Username (sign up only)" style="display:none">
+<input id="email" placeholder="Email"><input id="password" type="password" placeholder="Password">
+<button onclick="authAction()" id="authBtn">Login</button>
+<p><a href="#" onclick="toggleAuth();return false" id="toggle">No account? Sign up</a></p>
+</div>
+
+<div id="chats" class="page"><h2>Chats</h2><div id="chatList"></div></div>
+
+<div id="updates" class="page"><h2>Updates</h2>
+<input id="statusText" placeholder="Write a status...">
+<button onclick="postStatus()">Post Status</button><div id="statusList"></div></div>
+
+<div id="communities" class="page"><h2>Communities</h2>
+<div class="row" onclick="openChat(null,'Mychat Community')"><div class="avatar">👥</div>
+<div><b>Mychat Community</b><div class="small">Everyone group chat</div></div></div></div>
+
+<div id="calls" class="page"><h2>Calls</h2><div id="callList"></div></div>
+
+<div id="you" class="page"><h2>You</h2><div id="myProfile"></div>
+<input id="newName" placeholder="New username">
+<button onclick="changeName()">Change Username</button>
+<button onclick="logout()" style="background:#ea0038;color:white">Logout</button></div>
+
+<div id="chatRoom" class="page">
+<button onclick="showPage('chats')" style="width:auto">← Back</button>
+<h3 id="chatTitle"></h3><div id="msgs"></div>
+<div class="sendbar"><input id="msgInput" placeholder="Message">
+<button onclick="sendMsg()">➤</button></div></div>
+
+<nav id="nav">
+<div onclick="showPage('chats')"><span>💬</span>Chats</div>
+<div onclick="showPage('updates');loadStatus()"><span>⭕</span>Updates</div>
+<div onclick="showPage('communities')"><span>👥</span>Communities</div>
+<div onclick="showPage('calls')"><span>📞</span>Calls</div>
+<div onclick="showPage('you')"><span>👤</span>You</div>
+</nav>
+
+<script>
+const supabaseClient = supabase.createClient(
+"PASTE_YOUR_SUPABASE_URL",
+"PASTE_YOUR_SUPABASE_KEY"
+);
+let me=null,myProfile=null,profiles=[],currentChat=null,isSignup=false;
+const $=id=>document.getElementById(id);
+const esc=s=>String(s||"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+function toggleAuth(){isSignup=!isSignup;
+$("username").style.display=isSignup?"block":"none";
+$("authTitle").textContent=isSignup?"Sign up":"Login";
+$("authBtn").textContent=isSignup?"Sign up":"Login";
+$("toggle").textContent=isSignup?"Have account? Login":"No account? Sign up";}
+
+async function authAction(){
+let email=$("email").value.trim(),password=$("password").value;
+if(isSignup){
+let username=$("username").value.trim();
+let {data,error}=await supabaseClient.auth.signUp({email,password,options:{data:{username}}});
+if(error)return alert(error.message);
+if(data.user)await supabaseClient.from("profiles").upsert({id:data.user.id,username});
+alert("Account created. Now login.");toggleAuth();
+}else{
+let {error}=await supabaseClient.auth.signInWithPassword({email,password});
+if(error)return alert(error.message);
+start();
+}}
+
+async function start(){
+let {data}=await supabaseClient.auth.getUser();
+if(!data.user)return;
+me=data.user;
+let {data:p}=await supabaseClient.from("profiles").select("*").eq("id",me.id).single();
+if(!p){
+let username=me.user_metadata.username||me.email.split("@")[0];
+await supabaseClient.from("profiles").insert({id:me.id,username});
+p={id:me.id,username};
+}
+myProfile=p;$("topUser").textContent="@"+p.username;
+$("myProfile").innerHTML=`<div class="row"><div class="avatar">${esc(p.username[0].toUpperCase())}</div><div><b>${esc(p.username)}</b><div class="small">${esc(me.email)}</div></div></div>`;
+$("nav").style.display="flex";showPage("chats");loadProfiles();
+supabaseClient.channel("live").on("postgres_changes",{event:"INSERT",schema:"public",table:"messages"},()=>{if(currentChat!==undefined&&$("chatRoom").classList.contains("active"))loadMsgs();})
+.on("postgres_changes",{event:"INSERT",schema:"public",table:"statuses"},loadStatus).subscribe();
+}
+
+function showPage(id){
+document.querySelectorAll(".page").forEach(p=>p.classList.remove("active"));
+$(id).classList.add("active");
+}
+
+async function loadProfiles(){
+let {data}=await supabaseClient.from("profiles").select("*");
+profiles=(data||[]).filter(p=>p.id!==me.id);
+$("chatList").innerHTML=profiles.length?profiles.map(p=>
+`<div class="row" onclick="openChat('${p.id}','${esc(p.username)}')"><div class="avatar">${esc(p.username[0].toUpperCase())}</div><div><b>${esc(p.username)}</b><div class="small">Tap to chat</div></div></div>`).join("")
+:"<p class='small'>No other users yet. Share your link!</p>";
+$("callList").innerHTML=profiles.map(p=>
+`<div class="row"><div class="avatar">${esc(p.username[0].toUpperCase())}</div><div style="flex:1"><b>${esc(p.username)}</b><div class="small">Voice call</div></div><span onclick="alert('Calls coming soon 📞')" style="font-size:22px">📞</span></div>`).join("");
+}
+
+function openChat(id,name){currentChat=id;$("chatTitle").textContent=name;showPage("chatRoom");loadMsgs();}
+
+async function loadMsgs(){
+let q=supabaseClient.from("messages").select("*").order("created_at");
+if(currentChat===null)q=q.is("recipient_id",null);
+else q=q.or(`and(user_id.eq.${me.id},recipient_id.eq.${currentChat}),and(user_id.eq.${currentChat},recipient_id.eq.${me.id})`);
+let {data}=await q;
+$("msgs").innerHTML=(data||[]).map(m=>
+`<div class="msg ${m.user_id===me.id?"me":""}"><b>${esc(m.username)}</b><br>${esc(m.content)}</div>`).join("");
+$("msgs").scrollTop=$("msgs").scrollHeight;
+}
+
+async function sendMsg(){
+let content=$("msgInput").value.trim();if(!content)return;
+let {error}=await supabaseClient.from("messages").insert({user_id:me.id,username:myProfile.username,content,recipient_id:currentChat});
+if(error)return alert(error.message);
+$("msgInput").value="";loadMsgs();
+}
+
+async function postStatus(){
+let content=$("statusText").value.trim();if(!content)return;
+let {error}=await supabaseClient.from("statuses").insert({user_id:me.id,username:myProfile.username,content});
+if(error)return alert(error.message);
+$("statusText").value="";loadStatus();
+}
+
+async function loadStatus(){
+let {data}=await supabaseClient.from("statuses").select("*").order("created_at",{ascending:false});
+$("statusList").innerHTML=(data||[]).map(s=>
+`<div class="row"><div class="avatar" style="border:3px solid #25d366">${esc(s.username[0].toUpperCase())}</div><div><b>${esc(s.username)}</b><div class="small">${esc(s.content)}</div></div></div>`).join("");
+}
+
+async function changeName(){
+let username=$("newName").value.trim();if(!username)return;
+let {error}=await supabaseClient.from("profiles").update({username}).eq("id",me.id);
+if(error)return alert(error.message);
+alert("Username changed");location.reload();
+}
+
+async function logout(){await supabaseClient.auth.signOut();location.reload();}
+start();
+</script></body></html>
